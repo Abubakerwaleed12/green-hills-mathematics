@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Green Hills Mathematics</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f8f4;--card:#fff;--ink:#12291d;--green:#17663f;--line:#cfe0d4;--sun:#f2c14e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c15;--card:#172a20;--ink:#e6f2ea;--green:#58c48b;--line:#2c4737}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif;color:var(--ink);background:var(--bg) linear-gradient(var(--line) 1px,transparent 1px) 0 0/28px 28px;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px)}
+header{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:1rem;background:#144d32;color:#fff;border-bottom:5px solid var(--sun)}
+main{max-width:900px;margin:auto;padding:1rem}
+h1,h2,h3{line-height:1.2;margin:.2em 0 .5em}
+section,article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem;margin-bottom:1rem;overflow-wrap:anywhere}
+input,textarea,select,button{font:inherit;width:100%;padding:.6rem;margin:.25rem 0;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{width:auto;background:var(--green);color:var(--bg);border:0;cursor:pointer;font-weight:700}
+.tag{background:var(--sun);color:#222;border-radius:20px;padding:0 .6rem;font-size:.85rem}
+#msg{position:fixed;bottom:1rem;left:1rem;right:1rem;background:#222;color:#fff;padding:.8rem;border-radius:8px}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<header><strong>Green Hills Mathematics</strong><button id="out" hidden>Log out</button></header>
+<main id="app"></main>
+<div id="msg" role="status"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Paste your two values from Supabase > Project Settings > API
+const URL_ = 'https://jxliesijnotosqklbrva.supabase.co/rest/v1/', KEY = 'sb_publishable_wB9V2N3ffZHP1_NQ5xHEVw_E_Oz1faW';
+const app = document.getElementById('app'), out = document.getElementById('out');
+const say = t => { msg.textContent = t; setTimeout(() => msg.textContent = '', 5000); };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const mail = u => u.trim().toLowerCase() + '@users.greenhills.example';
+let db, me;
+
+const run = async q => { const { data, error } = await q; if (error) { say(error.message); throw error; } return data; };
+const field = (n, label, type = 'text', extra = 'required') => `<label>${label}<input name="${n}" type="${type}" ${extra}></label>`;
+const form = (act, body, btn, id = '') => `<form data-act="${act}" data-id="${id}">${body}<button>${btn}</button></form>`;
+const options = list => list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+
+async function start() {
+  const { data: { session } } = await db.auth.getSession();
+  me = session && (await db.from('gh_profiles').select().eq('id', session.user.id).maybeSingle()).data;
+  out.hidden = !session;
+  if (!me) {
+    app.innerHTML = `<section><h1>Log in</h1>${form('login', field('u', 'Username', 'text', 'required minlength="6" autocomplete="username"') + field('p', 'Password', 'password', 'required minlength="6"'), 'Log in')}<p>No account? Ask the site operator.</p></section>`;
+    return;
+  }
+  const hello = `<h1>Welcome, ${esc(me.username)}</h1>`;
+  if (me.role === 'operator') {
+    const pw = field('p', 'Password (6+ characters)', 'password', 'required minlength="6"') + field('p2', 'Confirm password', 'password');
+    app.innerHTML = hello + `<section><h2>Add a user</h2>${form('create', field('u', 'Username (6+ letters, numbers, _ or .)', 'text', 'required minlength="6"') + pw + `<select name="role">${options([['student', 'Student'], ['teacher', 'Teacher']])}</select>`, 'Add user')}</section>
+    <section><h2>Change a password</h2>${form('password', field('u', 'Username') + pw, 'Change password')}</section>`;
+  } else if (me.role === 'teacher') await teacher(hello);
+  else await student(hello);
+}
+
+async function student(hello) {
+  const [hw, subs, res] = await Promise.all([
+    run(db.from('gh_homework').select('*,gh_classes(name)').order('due')),
+    run(db.from('gh_subs').select().eq('student', me.id)),
+    run(db.from('gh_results').select().eq('student', me.id))]);
+  app.innerHTML = hello + '<h2>Homework</h2>' + (hw.map(h => {
+    const s = subs.find(x => x.homework_id === h.id);
+    const status = !s ? 'Pending' : s.grade === null ? 'Submitted' : 'Graded';
+    return `<article><h3>${esc(h.title)} <span class="tag">${status}</span></h3><p>${esc(h.gh_classes.name)}, due ${esc(h.due)}</p><p>${esc(h.details)}</p>` +
+      (status === 'Graded' ? `<p><b>Grade: ${s.grade}/100</b> ${esc(s.feedback)}</p>` :
+        form('submit', `<textarea name="answer" placeholder="Your answer">${esc(s?.answer)}</textarea><label>Photo or PDF (max 5 MB)<input type="file" name="file" accept="image/*,.pdf"></label>`, s ? 'Resubmit' : 'Submit homework', h.id)) + '</article>';
+  }).join('') || '<section>No homework assigned yet.</section>') +
+  `<section><h2>Quiz and test results</h2>${res.map(r => `<p>${esc(r.title)}: <b>${r.score}/100</b></p>`).join('') || 'No results yet.'}</section>`;
+}
+
+async function teacher(hello) {
+  const [classes, people, members, hw, subs] = await Promise.all([
+    run(db.from('gh_classes').select()),
+    run(db.from('gh_profiles').select().eq('role', 'student').order('username')),
+    run(db.from('gh_members').select()),
+    run(db.from('gh_homework').select()),
+    run(db.from('gh_subs').select())]);
+  const name = id => esc(people.find(p => p.id === id)?.username);
+  const cls = `<select name="class_id" required>${options(classes.map(c => [c.id, c.name]))}</select>`;
+  const pick = `<select name="student" required>${options(people.map(p => [p.id, p.username]))}</select>`;
+  app.innerHTML = hello + `<section><h2>New class</h2>${form('class', field('name', 'Class name'), 'Create class')}</section>
+  <section><h2>Add a student to a class</h2>${form('member', cls + pick, 'Add student')}
+  ${classes.map(c => `<p><b>${esc(c.name)}:</b> ${members.filter(m => m.class_id === c.id).map(m => name(m.student)).join(', ') || 'no students yet'}</p>`).join('')}</section>
+  <section><h2>Assign homework</h2>${form('homework', cls + field('title', 'Title') + field('due', 'Due date', 'date') + '<textarea name="details" placeholder="Questions or instructions"></textarea>', 'Assign homework')}</section>
+  <section><h2>Record a quiz or test result</h2>${form('result', cls + pick + field('title', 'Quiz or test name') + field('score', 'Score out of 100', 'number', 'required min="0" max="100"'), 'Save result')}</section>
+  <section><h2>Who submitted</h2>${hw.map(h => {
+    const all = members.filter(m => m.class_id === h.class_id).map(m => m.student);
+    const done = all.filter(id => subs.some(s => s.homework_id === h.id && s.student === id));
+    const missing = all.filter(id => !done.includes(id));
+    return `<h3>${esc(h.title)} (${esc(classes.find(c => c.id === h.class_id)?.name)}, due ${esc(h.due)})</h3>
+    <p><b>Submitted (${done.length}):</b> ${done.map(name).join(', ') || 'nobody yet'}</p>
+    <p><b>Not submitted (${missing.length}):</b> ${missing.map(name).join(', ') || (all.length ? 'everyone has submitted' : 'no students in this class')}</p>`;
+  }).join('') || 'No homework assigned yet.'}</section>
+  <h2>Submissions</h2>` + (subs.map(s => `<article><h3>${name(s.student)}: ${esc(hw.find(h => h.id === s.homework_id)?.title)} <span class="tag">${s.grade === null ? 'Submitted' : 'Graded'}</span></h3><p>${esc(s.answer)}</p>${s.file ? `<button data-file="${esc(s.file)}">Open file</button>` : ''}
+  ${form('grade', `<input name="grade" type="number" min="0" max="100" required placeholder="Grade out of 100" value="${s.grade ?? ''}"><input name="feedback" placeholder="Feedback" value="${esc(s.feedback)}">`, 'Save grade', s.homework_id + ':' + s.student)}</article>`).join('') || '<section>Nothing submitted yet.</section>');
+}
+
+const actions = {
+  async login(v) { const { error } = await db.auth.signInWithPassword({ email: mail(v.u), password: v.p }); if (error) throw say('Wrong username or password.'); },
+  async create(v) { await admin('create', v); },
+  async password(v) { await admin('password', v); },
+  class: v => run(db.from('gh_classes').insert({ name: v.name })),
+  member: v => run(db.from('gh_members').upsert(v)),
+  homework: v => run(db.from('gh_homework').insert(v)),
+  result: v => run(db.from('gh_results').insert(v)),
+  async submit(v, id) {
+    const row = { homework_id: +id, student: me.id, answer: v.answer };
+    if (v.file.size) {
+      row.file = `${me.id}/${id}/${Date.now()}.${v.file.name.split('.').pop().replace(/\W/g, '')}`;
+      await run(db.storage.from('gh-files').upload(row.file, v.file));
+    } else if (!v.answer.trim()) throw say('Write an answer or attach a file.');
+    await run(db.from('gh_subs').upsert(row));
+  },
+  grade(v, id) { const [h, s] = id.split(':'); return run(db.from('gh_subs').update(v).eq('homework_id', h).eq('student', s)); }
+};
+
+async function admin(action, v) {
+  if (v.p !== v.p2) throw say('The passwords do not match.');
+  const { error } = await db.functions.invoke('admin', { body: { action, username: v.u, password: v.p, role: v.role } });
+  if (error) throw say((await error.context?.json?.().catch(() => null))?.error || error.message);
+}
+
+app.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, b = f.querySelector('button');
+  b.disabled = true;
+  try {
+    await actions[f.dataset.act](Object.fromEntries(new FormData(f)), f.dataset.id);
+    if (f.dataset.act !== 'login') say('Saved.');
+    await start();
+  } catch (err) { console.error(err); }
+  b.disabled = false;
+});
+app.addEventListener('click', async e => {
+  const p = e.target.dataset.file;
+  if (p) location.href = (await run(db.storage.from('gh-files').createSignedUrl(p, 60, { download: true }))).signedUrl;
+});
+out.onclick = async () => { await db.auth.signOut(); start(); };
+
+if (URL_.startsWith('YOUR')) app.innerHTML = '<section><h1>Almost ready</h1><p>Add your Supabase URL and anon key near the top of the script in index.html.</p></section>';
+else { db = supabase.createClient(URL_, KEY); start(); }
+</script>
+</body>
+</html>
